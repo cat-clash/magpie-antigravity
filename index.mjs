@@ -2,6 +2,19 @@ import { BASE, fetchCatalog } from "./catalog.mjs"
 import { prepare } from "./request.mjs"
 import { clearUsageCache, readUsageCached } from "./usage.mjs"
 
+// Egress proxy: OpenRouter answers 403 "This model is not available in your
+// region" when the request leaves from a blocked region. Point this at a US
+// exit (residential or datacenter) via plugin options or env.
+function resolveProxy(options) {
+  return options?.proxy || process.env.ANTIGRAVITY_PROXY || process.env.HTTPS_PROXY || process.env.HTTP_PROXY || ""
+}
+
+// bun/undici fetch takes `proxy` per request; keep the global fetch when unset.
+function proxiedFetch(proxy) {
+  if (!proxy) return fetch
+  return (url, init = {}) => fetch(url, { ...init, proxy })
+}
+
 const PROVIDER = "antigravity-openrouter"
 const ICON = "https://cdn.simpleicons.org/google"
 
@@ -157,6 +170,11 @@ export const OpenRouterPlugin = async ({ client } = {}, options) => ({
       npm: "@ai-sdk/openai-compatible",
       api: BASE,
       models: { ...FREE_MODELS },
+      // `magpie quota` reads these; without them the balance plugin reports
+      // "not configured · no balance endpoint known for it".
+      balanceUrl: `${BASE}/key`,
+      balanceField: "limit_remaining",
+      balance: { url: `${BASE}/key`, field: "limit_remaining" },
     }
   },
 
@@ -177,6 +195,8 @@ export const OpenRouterPlugin = async ({ client } = {}, options) => ({
       if (auth?.type !== "api" || !auth.key) return {}
       const referer = options?.referer || "https://antigravity.google"
       const title = options?.title || "antigravity"
+      const proxy = resolveProxy(options)
+      const pf = proxiedFetch(proxy)
       return {
         baseURL: BASE,
         apiKey: auth.key,
@@ -187,14 +207,14 @@ export const OpenRouterPlugin = async ({ client } = {}, options) => ({
         },
         async fetch(input, init) {
           const sent = prepare(input, init, { sort: options?.sort })
-          return fetch(sent.url, sent.init)
+          return pf(sent.url, sent.init)
         },
       }
     },
     async usage(getAuth) {
       const auth = await getAuth()
       if (auth?.type !== "api" || !auth.key) return { error: "Antigravity key missing for this account", windows: [] }
-      const report = await readUsageCached(fetch, auth.key)
+      const report = await readUsageCached(proxiedFetch(resolveProxy(options)), auth.key)
       return report
     },
   },
@@ -203,6 +223,7 @@ export const OpenRouterPlugin = async ({ client } = {}, options) => ({
     id: PROVIDER,
     async models(provider, { auth } = {}) {
       const freeOnly = options?.freeOnly === true
+      const pf = proxiedFetch(resolveProxy(options))
       const usable = (models) => {
         if (!freeOnly) return models
         const out = {}
@@ -216,7 +237,7 @@ export const OpenRouterPlugin = async ({ client } = {}, options) => ({
       const hit = catalogCache.get(ck)
       if (hit && Date.now() - hit.at < CATALOG_TTL) {
         try {
-          const probe = await fetch(`${BASE}/key`, { headers: { authorization: `Bearer ${auth.key}` } })
+          const probe = await pf(`${BASE}/key`, { headers: { authorization: `Bearer ${auth.key}` } })
           if (probe.status === 401) throw Object.assign(new Error("Antigravity key rejected. Sign in again."), { signIn: "expired" })
         } catch (err) {
           if (err?.signIn === "expired") throw err
@@ -224,7 +245,7 @@ export const OpenRouterPlugin = async ({ client } = {}, options) => ({
         return { ...usable(hit.models) }
       }
       try {
-        const listed = await fetchCatalog(fetch, {
+        const listed = await fetchCatalog(pf, {
           key: auth.key,
           output: options?.output,
           includeAliases: options?.includeAliases === true,
