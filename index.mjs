@@ -265,4 +265,55 @@ export const OpenRouterPlugin = async ({ client } = {}, options) => ({
   },
 })
 
+// ---------------------------------------------------------------------------
+// Free Gemini via Google Gemini Developer API (OpenAI-compatible endpoint).
+// Antigravity's own free models (gemini-4-hydrogen / gemini-3.8-flash) are not
+// exposed as a public REST API; the supported path for third-party agents is a
+// free GEMINI_API_KEY from AI Studio. No OpenRouter credits needed.
+const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
+const GEMINI_MODELS = {
+  "gemini-4-hydrogen": { name: "Gemini 4 Hydrogen (free tier)", limit: { context: 1048576, output: 65536 }, tool_call: true, reasoning: true, free: true },
+  "gemini-3.8-flash": { name: "Gemini 3.8 Flash (free tier)", limit: { context: 1048576, output: 65536 }, tool_call: true, reasoning: true, free: true },
+  "gemini-3.5-flash-lite": { name: "Gemini 3.5 Flash Lite (free tier)", limit: { context: 1048576, output: 65536 }, tool_call: true, free: true },
+}
+
+export const AntigravityGeminiPlugin = async ({ client } = {}, options) => ({
+  config: async (cfg) => {
+    cfg.provider ??= {}
+    cfg.provider["antigravity-gemini"] ??= {
+      name: "Antigravity Gemini (free)",
+      npm: "@ai-sdk/openai-compatible",
+      api: GEMINI_BASE,
+      models: { ...GEMINI_MODELS },
+    }
+  },
+  auth: {
+    provider: "antigravity-gemini",
+    icon: ICON,
+    maxConcurrency: 4,
+    methods: [{ type: "api", label: "Google AI Studio API key (free)", placeholder: "AIza…" }],
+    async loader(getAuth) {
+      const auth = await getAuth()
+      if (auth?.type !== "api" || !auth.key) return {}
+      return {
+        baseURL: GEMINI_BASE,
+        apiKey: auth.key,
+        async fetch(input, init) {
+          const pf = proxiedFetch(resolveProxy(options))
+          return pf(typeof input === "string" ? input : input.url, init)
+        },
+      }
+    },
+    async usage() {
+      // Gemini Developer API has no balance endpoint; quota is per-project at
+      // aistudio.google.com/rate-limit. Report the free-tier window honestly.
+      return { plan: "Gemini API free tier", windows: [] }
+    },
+  },
+  provider: {
+    id: "antigravity-gemini",
+    async models(provider) { return provider.models },
+  },
+})
+
 export const _internal = { PROVIDER, parseKeyText, parseKeyEntries, importKeys, clearCatalogCache: () => catalogCache.clear(), clearUsageCache: () => clearUsageCache() }
