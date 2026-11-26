@@ -156,7 +156,6 @@ export const OpenRouterPlugin = async ({ client } = {}, options) => ({
       name: "Antigravity OpenRouter",
       npm: "@ai-sdk/openai-compatible",
       api: BASE,
-      decide: true,
       models: { ...FREE_MODELS },
     }
   },
