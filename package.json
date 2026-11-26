@@ -1,6 +1,6 @@
 {
   "name": "magpie-antigravity",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Magpie provider plugin that calls Antigravity (antigravity.google) models via OpenRouter-backed agent API",
   "type": "module",
   "main": "./index.mjs",
